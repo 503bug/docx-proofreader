@@ -1,6 +1,6 @@
 # 文档校对（docx-proofreader）
 
-面向 Word `.docx` 文档的中文校对工具，检查错别字、语句不通顺、用词不当和标点问题。桌面版使用 Python 标准库 Tkinter，无新增依赖；检查结果可导出为标注版 Word 和修订版 Word。
+面向 Word `.docx` 与旧版二进制 `.doc` 文档的中文校对工具，检查错别字、语句不通顺、用词不当和标点问题。桌面版使用 Python 标准库 Tkinter，无新增依赖；检查结果可导出为 `.docx` 标注版和修订版 Word。
 
 ## Windows 普通用户
 
@@ -8,7 +8,7 @@
 
 目标系统：**Windows 7 SP1 64 位**。Windows 7 上请使用为该目标构建的 exe。PyInstaller 官方支持范围为 Windows 8 及以上，Windows 7 属尽力兼容；此项目使用 Python 3.8.10 64 位和 PyInstaller 5.13.2 固定构建，并以 Win7 SP1 64 位为目标。建议在目标 Win7 机器上实际验证发布包。
 
-窗口功能：打开 `.docx`、后台线程检查、按位置/类型/严重程度/原文/建议/理由浏览问题；可导出标注版和修订版。窗口版不提供自定义词表加载或 HTML 报告导出。检查引擎可组合选择：规则引擎（离线，默认）、MacBERT 本地模型（可选，需安装 pycorrector）、大模型引擎（结合上下文，推荐）。大模型配置（接口地址、模型、密码样式 API Key）仅在勾选大模型时可用；启用云端服务会将文档文本发送给相应服务商。
+窗口功能：打开 `.docx` / `.doc`、后台线程检查、按位置/类型/严重程度/原文/建议/理由浏览问题；可导出 `.docx` 标注版和修订版。窗口版不提供自定义词表加载或 HTML 报告导出。检查引擎可组合选择：规则引擎（离线，默认）、MacBERT 本地模型（可选，需安装 pycorrector）、大模型引擎（结合上下文，推荐）。大模型配置（接口地址、模型、密码样式 API Key）仅在勾选大模型时可用；启用云端服务会将文档文本发送给相应服务商。
 
 ## 构建 Windows exe
 
@@ -29,7 +29,7 @@ Python 3.8 是最后一个支持 Windows 7 的 Python 版本；Python 3.9+ 不�
 ```bash
 python3 tests/test_proofreader.py
 python3 -m compileall -q .
-python3 run.py check 通知.docx --annotate 通知-标注版.docx --report 报告.html
+python3 run.py check 通知.doc --annotate 通知-标注版.docx --report 报告.html
 ```
 
 如需使用传统网页/命令行开发功能，可运行 `python3 run.py`（会启动本地 HTTP 服务并在浏览器打开页面）；这不属于 GUI / Windows exe 的执行路径。GUI 入口为根目录 `gui_main.pyw`，不会启动浏览器或 HTTP 服务。
@@ -48,7 +48,8 @@ python3 run.py check 通知.docx --annotate 通知-标注版.docx --report 报�
 
 ## 支持范围与边界
 
-- 支持 `.docx` 正文与表格文字；旧版 `.doc` 请先用 Word/WPS 另存为 `.docx`。
+- 支持 `.docx` 正文与表格文字，以及旧版二进制 `.doc` 的纯文本读取。`.doc` 的标注版/修订版一律导出为 `.docx`。
+- `.doc` 转换仅保留正文文本段落（表格单元格文字按段落拆分）；格式、图片、表格结构、页眉页脚等不会保留。加密 `.doc` 不支持，须先解密并另存。
 - 页眉页脚、脚注尾注暂不检查。
 - 含已有修订痕迹、超链接或非文本行内 OOXML 的段落可能跳过标注/重建；问题仍可显示在结果列表中，导出状态会报告跳过处数。
 - 原文件不会被修改，输出均为新文件。
@@ -61,13 +62,14 @@ gui_main.pyw                 无控制台窗口 GUI 入口
 run.py                       开发者命令行/网页入口
 build-windows.ps1            Win7 目标单文件 GUI exe 构建脚本
 src/proofreader/gui.py       Tkinter 桌面界面
-src/proofreader/docx_io.py   .docx 解析、标注与修订
+src/proofreader/docx_io.py   .docx 解析、标注与修订及格式转换入口
+src/proofreader/doc_io.py    标准库 CFB/OLE2 与 MS-DOC 纯文本解析
 src/proofreader/rules.py     离线规则引擎
 src/proofreader/llm.py       可选大模型引擎
 src/proofreader/checker.py   引擎组合与检查编排
 src/proofreader/report.py    HTML 报告
 src/proofreader/server.py    开发用本地网页服务
-examples/                    样例文档（保留的 4 个样例文件）
+examples/                    样例文档（原有样例保留，新增 .doc 测试 fixture）
 tests/test_proofreader.py    功能及 Python 3.8 语法兼容测试
 ```
 
@@ -78,7 +80,11 @@ python3 tests/test_proofreader.py
 python3 -m compileall -q .
 ```
 
-GUI 冒烟测试可在有虚拟显示器的 Linux 环境运行（需要 Tk）：用 `xvfb-run` 启动窗口，加载 `examples/样例-待检查.docx`，检查后验证问题和导出结果。
+GUI 冒烟测试可在有虚拟显示器的 Linux 环境运行（需要 Tk）：用 `xvfb-run` 启动窗口，加载 `examples/样例-待检查.doc`，检查后验证问题和导出结果。
+
+## 1.2.0（2026-12-29）
+
+新增旧版二进制 `.doc` 支持：标准库解析 OLE2/CFB 容器及 MS-DOC piece table，CLI、GUI 和本地网页上传均可检查；标注/修订输出为 `.docx`。转换只保留纯文本段落，不保留原格式、图片和表格结构；加密文档需先解密另存。没有新增第三方依赖。
 
 ## 1.1.1（2026-12-29）
 
