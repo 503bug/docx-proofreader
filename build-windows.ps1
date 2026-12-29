@@ -1,4 +1,4 @@
-# Win7 SP1 64 位桌面版构建脚本。构建机需安装 Python 3.8.10 64 位。
+﻿# Win7 SP1 64 位桌面版构建脚本。构建机需安装 Python 3.8.10 64 位。
 # 用法：powershell -ExecutionPolicy Bypass -File build-windows.ps1
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
