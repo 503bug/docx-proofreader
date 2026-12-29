@@ -20,6 +20,7 @@ class ProofreaderApp:
         self.root.minsize(800, 450)
         self.data = None
         self.filename = ""
+        self._doc_converted = False
         self.result = None
         self._summary_text = "就绪"
         self._events = queue.Queue()
@@ -37,7 +38,7 @@ class ProofreaderApp:
 
         actions = ttk.Frame(outer)
         actions.pack(fill=tk.X, pady=(0, 6))
-        self.open_button = ttk.Button(actions, text="打开 DOCX", command=self.open_file)
+        self.open_button = ttk.Button(actions, text="打开 Word", command=self.open_file)
         self.open_button.pack(side=tk.LEFT, padx=(0, 5))
         self.check_button = ttk.Button(actions, text="开始检查", command=self.start_check,
                                        state=tk.DISABLED)
@@ -104,7 +105,7 @@ class ProofreaderApp:
 
     def open_file(self):
         path = filedialog.askopenfilename(title="选择 Word 文档",
-                                          filetypes=[("Word 文档", "*.docx"),
+                                          filetypes=[("Word 文档", "*.docx *.doc"),
                                                      ("所有文件", "*.*")])
         if path:
             try:
@@ -114,16 +115,20 @@ class ProofreaderApp:
 
     def load_document(self, path):
         path = Path(path)
-        data = path.read_bytes()
+        source_data = path.read_bytes()
+        converted = source_data.startswith(b"\xd0\xcf\x11\xe0")
+        data = docx_io.convert_to_docx(source_data)
         paragraphs = docx_io.read_paragraphs(data)
         self.data = data
         self.filename = path.name
+        self._doc_converted = converted
         self.result = None
         self.file_label.configure(text=str(path))
         self.check_button.configure(state=tk.NORMAL)
         self._clear_table()
-        self.status.set("已加载：{} 段，{} 字；尚未检查".format(
-            len(paragraphs), sum(len(p.text) for p in paragraphs)))
+        notice = "；旧版 .doc 已转为仅含文本的 .docx" if converted else ""
+        self.status.set("已加载：{} 段，{} 字{}；尚未检查".format(
+            len(paragraphs), sum(len(p.text) for p in paragraphs), notice))
 
     def _update_llm_state(self):
         state = tk.NORMAL if self.llm_enabled.get() else tk.DISABLED
@@ -204,6 +209,8 @@ class ProofreaderApp:
         self._summary_text = "检查完成：{} 段 / {} 字 / {} 个问题 / {} 个跳过；引擎：{}".format(
             summary["paragraphs"], summary["chars"], summary["issues"], skipped,
             "、".join(result.engines))
+        if self._doc_converted:
+            self._summary_text += "；输入 .doc 已转换为仅含文本的 .docx"
         self.status.set(self._summary_text)
 
     def _save_path(self, title, default_name):

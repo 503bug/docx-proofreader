@@ -123,7 +123,23 @@ def _locations(root: ET.Element, paras: list[ET.Element]) -> list[str]:
     return labels
 
 
+def convert_to_docx(data: bytes) -> bytes:
+    """Return DOCX bytes unchanged, or convert legacy binary DOC text-only."""
+    if data.startswith(b"PK"):
+        return data
+    if data.startswith(b"\xd0\xcf\x11\xe0"):
+        from .doc_io import DocError, read_doc_paragraphs
+        try:
+            return make_docx([(paragraph, "Normal")
+                              for paragraph in read_doc_paragraphs(data)])
+        except DocError as exc:
+            raise DocxError(str(exc)) from exc
+    raise DocxError("不支持的文件格式：仅支持 .docx 或旧版二进制 .doc")
+
+
 def read_paragraphs(data: bytes) -> list[Paragraph]:
+    if data.startswith(b"\xd0\xcf\x11\xe0"):
+        data = convert_to_docx(data)
     zf = _open_zip(data)
     root = _parse_xml(zf.read("word/document.xml"))
     body = root.find(q("body"))
@@ -346,6 +362,7 @@ def annotate(data: bytes, issues: list[Issue],
     返回 (新文档字节, 因含修订或无法安全重建内容而跳过标注的问题数)。
     原文档不被修改。
     """
+    data = convert_to_docx(data)
     parts, order = _load_parts(data)
     root = _parse_xml(parts["word/document.xml"])
     para_els = list(root.find(q("body")).iter(q("p")))
@@ -403,6 +420,7 @@ def annotate(data: bytes, issues: list[Issue],
 
 def apply_corrections(data: bytes, issues: list[Issue]) -> tuple[bytes, int, int]:
     """生成修订版，返回 (字节, 已应用数, 因无法安全重建而跳过的问题数)。"""
+    data = convert_to_docx(data)
     parts, order = _load_parts(data)
     root = _parse_xml(parts["word/document.xml"])
     para_els = list(root.find(q("body")).iter(q("p")))

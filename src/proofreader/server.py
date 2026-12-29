@@ -108,9 +108,9 @@ class Handler(BaseHTTPRequestHandler):
                 if len(data) > MAX_UPLOAD:
                     raise ValueError("文件过大（上限 25MB）")
                 filename = str(payload.get("filename", "文档.docx"))
-                if not filename.lower().endswith(".docx"):
-                    raise ValueError("只支持 .docx 文件；旧版 .doc 请先用 "
-                                     "Word/WPS 另存为 .docx")
+                if not filename.lower().endswith((".docx", ".doc")):
+                    raise ValueError("只支持 .docx 或旧版 .doc 文件")
+                data = docx_io.convert_to_docx(data)
                 self._send_json(200, _run_check(data, filename, payload))
             elif self.path == "/api/check_text":
                 text = str(payload.get("text", "")).strip()

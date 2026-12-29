@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     p_serve.add_argument("--port", type=int, default=8765)
     p_serve.add_argument("--no-browser", action="store_true")
 
-    p_check = sub.add_parser("check", help="命令行检查一个 .docx 文件")
+    p_check = sub.add_parser("check", help="命令行检查一个 .docx 或旧版 .doc 文件")
     p_check.add_argument("file")
     p_check.add_argument("--annotate", metavar="输出.docx",
                          help="生成带高亮+批注的标注版")
@@ -73,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.custom_dict:
         custom = parse_custom_dict(
             Path(args.custom_dict).read_text(encoding="utf-8"))
-    data = path.read_bytes()
+    data = docx_io.convert_to_docx(path.read_bytes())
     result = check_document(
         data, filename=path.name, custom_words=custom,
         llm_config=_llm_from_env(args), use_macbert=args.macbert)
