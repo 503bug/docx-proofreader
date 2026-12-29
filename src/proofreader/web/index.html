@@ -96,11 +96,11 @@
       <button id="tab-text">粘贴文本</button>
     </div>
     <div id="pane-file">
-      <div id="drop"><b>点击选择，或把 .docx 文件拖到这里</b>
-        <div style="margin-top:6px;font-size:13px">支持正文与表格中的文字；旧版 .doc 请先另存为 .docx</div>
+      <div id="drop"><b>点击选择，或把 .docx / .doc 文件拖到这里</b>
+        <div style="margin-top:6px;font-size:13px">旧版 .doc 转换仅保留正文纯文本，不保留格式、图片和表格结构</div>
         <div id="filename"></div>
       </div>
-      <input type="file" id="file" accept=".docx" class="hidden">
+      <input type="file" id="file" accept=".docx,.doc" class="hidden">
     </div>
     <div id="pane-text" class="hidden">
       <textarea id="text" rows="8" placeholder="把要检查的文字粘贴到这里，每行一段…"></textarea>
@@ -202,8 +202,8 @@ drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over");
 fileInput.onchange = () => fileInput.files[0] && pickFile(fileInput.files[0]);
 
 function pickFile(f){
-  if (!f.name.toLowerCase().endsWith(".docx")){
-    setStatus("只支持 .docx 文件；旧版 .doc 请先用 Word/WPS 另存为 .docx", true);
+  if (!f.name.toLowerCase().endsWith(".docx") && !f.name.toLowerCase().endsWith(".doc")){
+    setStatus("只支持 .docx 或旧版 .doc 文件", true);
     return;
   }
   fileName = f.name;
@@ -250,7 +250,7 @@ $("run").onclick = async () => {
   };
   let url;
   if (mode === "file"){
-    if (!fileData){ setStatus("请先选择 .docx 文件", true); return; }
+    if (!fileData){ setStatus("请先选择 .docx 或 .doc 文件", true); return; }
     url = "/api/check";
     payload.filename = fileName; payload.data_b64 = fileData;
   } else {
