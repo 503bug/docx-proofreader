@@ -16,6 +16,11 @@ class PEFormatError(ValueError):
     """Raised when a file is missing the expected PE structures."""
 
 
+def ascii_safe(value):
+    """Return text that can always be written to an ASCII-compatible console."""
+    return str(value).encode("ascii", errors="backslashreplace").decode("ascii")
+
+
 def read_subsystem(path):
     """Read and return the Subsystem value from a PE file."""
     try:
@@ -55,17 +60,18 @@ def main(argv=None):
     try:
         subsystem = read_subsystem(args.executable)
     except (PEFormatError, struct.error) as exc:
-        print("ERROR: {}: {}".format(args.executable, exc), file=sys.stderr)
+        print("ERROR: {}: {}".format(
+            ascii_safe(args.executable), ascii_safe(exc)), file=sys.stderr)
         return 1
 
     if subsystem != IMAGE_SUBSYSTEM_WINDOWS_GUI:
         label = " (WINDOWS_CUI/console)" if subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI else ""
         print("ERROR: {} has Subsystem={}{}; expected 2 (WINDOWS_GUI)".format(
-            args.executable, subsystem, label), file=sys.stderr)
+            ascii_safe(args.executable), subsystem, label), file=sys.stderr)
         return 1
 
     print("OK: {} has Subsystem=2 (WINDOWS_GUI; no console window)".format(
-        args.executable))
+        ascii_safe(args.executable)))
     return 0
 
 
