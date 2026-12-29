@@ -9,6 +9,8 @@ on:
 jobs:
   windows-win7:
     runs-on: windows-2022
+    env:
+      PYTHONUTF8: '1'
     steps:
       - name: Check out source
         uses: actions/checkout@v4
