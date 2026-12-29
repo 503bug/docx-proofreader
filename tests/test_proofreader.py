@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from proofreader import docx_io
+from proofreader import doc_io, docx_io
 from proofreader.checker import check_document, check_text
 from proofreader.llm import LLMConfig, _parse_json_array, check_with_llm
 from proofreader.models import Issue, Paragraph
@@ -213,6 +213,48 @@ def test_reject_non_docx():
         pass
     else:
         raise AssertionError("应抛出 DocxError")
+
+
+def test_legacy_doc_fixture_read_check_convert_and_annotate():
+    data = (Path(__file__).parent.parent / "examples" / "样例-待检查.doc").read_bytes()
+    paragraphs = doc_io.read_doc_paragraphs(data)
+    assert paragraphs and any("台帐" in text for text in paragraphs), paragraphs
+    converted = docx_io.convert_to_docx(data)
+    assert converted.startswith(b"PK")
+    result = check_document(data, filename="样例-待检查.doc")
+    assert result.issues, "旧版 .doc 应检出问题"
+    annotated, _ = docx_io.annotate(data, result.issues)
+    assert annotated.startswith(b"PK")
+    assert docx_io.read_paragraphs(converted)[0].text == paragraphs[0]
+
+
+def test_legacy_doc_errors_are_reported_cleanly():
+    for raw in (b"", b"bad ole data", bytes.fromhex("d0cf11e0") + b"broken"):
+        try:
+            doc_io.read_doc_paragraphs(raw)
+        except doc_io.DocError:
+            pass
+        else:
+            raise AssertionError("损坏 .doc 应抛出 DocError")
+
+    class EncryptedFake:
+        def __init__(self, _data):
+            pass
+        def stream(self, name):
+            if name == "WordDocument":
+                fib = bytearray(40)
+                fib[0:2] = (0xA5EC).to_bytes(2, "little")
+                fib[10:12] = (0x0100).to_bytes(2, "little")
+                return bytes(fib)
+            raise AssertionError(name)
+
+    with patch("proofreader.doc_io._CFB", EncryptedFake):
+        try:
+            doc_io.read_doc_paragraphs(b"placeholder")
+        except doc_io.DocError as exc:
+            assert "加密" in str(exc) and "解密" in str(exc)
+        else:
+            raise AssertionError("加密 .doc 应明确报错")
 
 
 
