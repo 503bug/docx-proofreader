@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文档校对 · 错别字与病句检查</title>
+<style>
+  :root{--ink:#1f2430;--muted:#6b7280;--line:#e3e6ec;--accent:#2456c8;
+        --accent-soft:#eaf0fd;--bad:#c0392b;--warn:#d4850a;--ok:#1e7d46;
+        --card:#fff;--bg:#f5f6f9}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif}
+  header{background:linear-gradient(120deg,#1d3f8f,#2456c8);color:#fff;
+         padding:28px 20px 22px}
+  header .wrap,main{max-width:980px;margin:0 auto}
+  header h1{margin:0 0 6px;font-size:26px;letter-spacing:.02em}
+  header p{margin:0;opacity:.88;font-size:14px;line-height:1.6}
+  main{padding:20px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;
+        padding:20px;margin-bottom:16px;box-shadow:0 1px 3px rgba(20,30,60,.05)}
+  .tabs{display:flex;gap:8px;margin-bottom:14px}
+  .tabs button{border:1px solid var(--line);background:#fff;border-radius:999px;
+    padding:7px 18px;font-size:14px;cursor:pointer}
+  .tabs button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+  #drop{border:2px dashed #b9c6e4;border-radius:12px;padding:34px 16px;
+        text-align:center;color:var(--muted);cursor:pointer;background:#fbfcff}
+  #drop.over{border-color:var(--accent);background:var(--accent-soft)}
+  #drop b{color:var(--accent);font-size:16px}
+  #filename{margin-top:10px;color:var(--ink);font-size:14px}
+  textarea{width:100%;border:1px solid var(--line);border-radius:10px;
+           padding:10px 12px;font:inherit;font-size:14px;resize:vertical}
+  .engines{display:grid;gap:10px;margin-top:4px}
+  .engine{border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .engine label{font-weight:bold;cursor:pointer}
+  .engine .desc{color:var(--muted);font-size:13px;margin:4px 0 0 24px;line-height:1.6}
+  .llm-fields{display:none;margin:12px 0 2px 24px;gap:10px;
+              grid-template-columns:1fr 1fr}
+  .llm-fields.show{display:grid}
+  .llm-fields label{font-size:13px;color:var(--muted);font-weight:normal}
+  .llm-fields input,.llm-fields select{width:100%;margin-top:4px;padding:8px 10px;
+    border:1px solid var(--line);border-radius:8px;font:inherit;font-size:14px}
+  .privacy{grid-column:1/-1;font-size:12.5px;color:var(--warn);line-height:1.6}
+  details{margin-top:12px} summary{cursor:pointer;color:var(--accent);font-size:14px}
+  .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+  button.primary{background:var(--accent);color:#fff;border:none;border-radius:10px;
+    padding:12px 30px;font-size:16px;cursor:pointer}
+  button.primary:disabled{opacity:.55;cursor:wait}
+  button.ghost{background:#fff;border:1px solid var(--accent);color:var(--accent);
+    border-radius:10px;padding:10px 18px;font-size:14px;cursor:pointer}
+  #status{margin-top:12px;font-size:14px;color:var(--muted);min-height:20px}
+  #status.err{color:var(--bad)}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 4px}
+  .chip{background:var(--accent-soft);color:var(--accent);border-radius:999px;
+        padding:4px 12px;font-size:13px}
+  .chip.warnchip{background:#fdf0e2;color:var(--warn)}
+  .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+  .filters select{padding:6px 10px;border:1px solid var(--line);border-radius:8px;
+                  font:inherit;font-size:13.5px}
+  .filters .spacer{flex:1}
+  .filters button{border:1px solid var(--line);background:#fff;border-radius:8px;
+                  padding:6px 12px;font-size:13.5px;cursor:pointer}
+  .issue{border:1px solid var(--line);border-radius:10px;padding:12px 14px;
+         margin-bottom:10px;display:flex;gap:12px}
+  .issue input[type=checkbox]{margin-top:4px;width:16px;height:16px;flex:none}
+  .issue .body{flex:1;min-width:0}
+  .issue .head{font-size:13px;color:var(--muted);display:flex;gap:8px;
+               flex-wrap:wrap;margin-bottom:6px}
+  .tag{border-radius:6px;padding:1px 8px;font-size:12px;background:#eef1f6}
+  .sev-高{background:#fdecea;color:var(--bad);font-weight:bold}
+  .sev-中{background:#fdf0e2;color:var(--warn)}
+  .sev-低{background:#eef1f6;color:var(--muted)}
+  .ctx{line-height:1.75;font-size:15px;word-break:break-all}
+  .ctx mark{background:#ffe58a;padding:0 2px;border-radius:3px}
+  .sugg{margin-top:6px;font-size:14.5px}
+  .sugg .to{color:var(--ok);font-weight:bold}
+  .reason{margin-top:4px;color:var(--muted);font-size:13.5px;line-height:1.6}
+  .hidden{display:none}
+  footer{max-width:980px;margin:0 auto;padding:0 20px 28px;color:var(--muted);
+         font-size:12.5px;line-height:1.7}
+  @media(max-width:640px){.llm-fields{grid-template-columns:1fr;margin-left:0}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>文档校对</h1>
+  <p>上传 Word 文档，结合上下文检查错别字、语句不通顺、用词不当与标点问题，
+     逐处标注并给出修改意见；可下载带高亮与批注的标注版，或一键应用建议的修订版。
+     文档只在本机处理。</p>
+</div></header>
+
+<main>
+  <section class="card">
+    <div class="tabs">
+      <button id="tab-file" class="on">上传 Word 文档</button>
+      <button id="tab-text">粘贴文本</button>
+    </div>
+    <div id="pane-file">
+      <div id="drop"><b>点击选择，或把 .docx 文件拖到这里</b>
+        <div style="margin-top:6px;font-size:13px">支持正文与表格中的文字；旧版 .doc 请先另存为 .docx</div>
+        <div id="filename"></div>
+      </div>
+      <input type="file" id="file" accept=".docx" class="hidden">
+    </div>
+    <div id="pane-text" class="hidden">
+      <textarea id="text" rows="8" placeholder="把要检查的文字粘贴到这里，每行一段…"></textarea>
+    </div>
+
+    <h3 style="margin:20px 0 10px;font-size:15px">检查引擎</h3>
+    <div class="engines">
+      <div class="engine">
+        <label><input type="checkbox" checked disabled> 规则引擎（离线，默认）</label>
+        <p class="desc">常见错别字词表、的/地/得、在/再、搭配不当、冗余与否定误用、
+          标点与格式规范。速度快、不联网，但查不出需要理解语境的问题。</p>
+      </div>
+      <div class="engine">
+        <label><input type="checkbox" id="use-llm"> 大模型引擎（结合上下文，推荐）</label>
+        <p class="desc">理解整段语境，检查病句、用词不当、成语误用、前后不一致等。
+          使用你自己的接口与 Key；也可接本机 Ollama，文档不出本机。</p>
+        <div class="llm-fields" id="llm-fields">
+          <label>服务商预设
+            <select id="preset">
+              <option value="deepseek">DeepSeek</option>
+              <option value="qwen">通义千问（阿里云百炼）</option>
+              <option value="openai">OpenAI</option>
+              <option value="ollama">Ollama（本机离线）</option>
+              <option value="custom">自定义（OpenAI 兼容接口）</option>
+            </select></label>
+          <label>模型名称<input id="llm-model" value="deepseek-chat"></label>
+          <label>接口地址<input id="llm-url" value="https://api.deepseek.com/v1"></label>
+          <label>API Key<input id="llm-key" type="password" placeholder="sk-…（本机 Ollama 可留空）"></label>
+          <div class="privacy">提示：启用云端大模型后，文档文本会发送到所选服务商接口；
+            Key 只随本次请求使用，不保存。涉密文档请用本机 Ollama 或只用规则引擎。</div>
+        </div>
+      </div>
+      <div class="engine">
+        <label><input type="checkbox" id="use-macbert"> MacBERT 本地模型（可选）</label>
+        <p class="desc">pycorrector 开源中文拼写纠错模型，离线运行，需另行安装
+          （pip install pycorrector）。未安装时自动跳过并给出提示。</p>
+      </div>
+    </div>
+
+    <details>
+      <summary>自定义词表（单位专名、固定表述等）</summary>
+      <p style="color:var(--muted);font-size:13px">每行一条，格式「错误写法=正确写法」，例如：机关党委=机关委员会</p>
+      <textarea id="custom" rows="3" placeholder="错误写法=正确写法"></textarea>
+    </details>
+
+    <div class="actions">
+      <button class="primary" id="run">开始检查</button>
+    </div>
+    <div id="status"></div>
+  </section>
+
+  <section class="card hidden" id="result-card">
+    <h3 style="margin:0 0 4px;font-size:16px" id="result-title">检查结果</h3>
+    <div class="chips" id="chips"></div>
+    <div id="warnings"></div>
+    <div class="filters">
+      <select id="filter-type"><option value="">全部类型</option></select>
+      <select id="filter-sev"><option value="">全部程度</option>
+        <option>高</option><option>中</option><option>低</option></select>
+      <span class="spacer"></span>
+      <button id="sel-all">全选</button>
+      <button id="sel-applicable">只选可一键修改</button>
+      <button id="sel-none">全不选</button>
+    </div>
+    <div id="issues"></div>
+    <div class="actions">
+      <button class="ghost" data-dl="annotated">下载标注版 Word（高亮+批注）</button>
+      <button class="ghost" data-dl="corrected">下载修订版 Word（应用勾选建议）</button>
+      <button class="ghost" data-dl="report">下载校对报告（HTML）</button>
+    </div>
+    <p style="color:var(--muted);font-size:13px;line-height:1.7">
+      标注版保留原文，问题处高亮并附批注写明建议与理由，可在 Word/WPS 中逐条核对；
+      修订版直接把勾选的建议替换进正文。原文件不会被修改。</p>
+  </section>
+</main>
+<footer>校对结果仅供参考：专有名词、引文、数字与口径请结合原文复核。
+规则引擎宁缺毋滥，大模型结果已做原文引用校验，仍可能有误报/漏报。</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+let mode = "file", fileData = null, fileName = "", sessionId = null, issues = [];
+
+$("tab-file").onclick = () => setMode("file");
+$("tab-text").onclick = () => setMode("text");
+function setMode(m){
+  mode = m;
+  $("tab-file").classList.toggle("on", m === "file");
+  $("tab-text").classList.toggle("on", m === "text");
+  $("pane-file").classList.toggle("hidden", m !== "file");
+  $("pane-text").classList.toggle("hidden", m !== "text");
+}
+
+const drop = $("drop"), fileInput = $("file");
+drop.onclick = () => fileInput.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over");
+                     if (e.dataTransfer.files[0]) pickFile(e.dataTransfer.files[0]); };
+fileInput.onchange = () => fileInput.files[0] && pickFile(fileInput.files[0]);
+
+function pickFile(f){
+  if (!f.name.toLowerCase().endsWith(".docx")){
+    setStatus("只支持 .docx 文件；旧版 .doc 请先用 Word/WPS 另存为 .docx", true);
+    return;
+  }
+  fileName = f.name;
+  const reader = new FileReader();
+  reader.onload = () => {
+    fileData = reader.result.split(",")[1];
+    $("filename").textContent = "已选择：" + fileName +
+      "（" + (f.size / 1024).toFixed(0) + " KB）";
+    setStatus("");
+  };
+  reader.readAsDataURL(f);
+}
+
+const PRESETS = {
+  deepseek: ["https://api.deepseek.com/v1", "deepseek-chat"],
+  qwen: ["https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"],
+  openai: ["https://api.openai.com/v1", "gpt-4o-mini"],
+  ollama: ["http://127.0.0.1:11434/v1", "qwen2.5:7b"],
+  custom: ["", ""]
+};
+$("preset").onchange = e => {
+  const [url, model] = PRESETS[e.target.value];
+  if (url) $("llm-url").value = url;
+  if (model) $("llm-model").value = model;
+};
+$("use-llm").onchange = e =>
+  $("llm-fields").classList.toggle("show", e.target.checked);
+
+function setStatus(msg, isErr){
+  $("status").textContent = msg;
+  $("status").className = isErr ? "err" : "";
+}
+function esc(s){ const d = document.createElement("div");
+                 d.textContent = s ?? ""; return d.innerHTML; }
+
+$("run").onclick = async () => {
+  const payload = {
+    custom_dict: $("custom").value,
+    use_macbert: $("use-macbert").checked,
+    llm: { enabled: $("use-llm").checked,
+           base_url: $("llm-url").value.trim(),
+           model: $("llm-model").value.trim(),
+           api_key: $("llm-key").value.trim() }
+  };
+  let url;
+  if (mode === "file"){
+    if (!fileData){ setStatus("请先选择 .docx 文件", true); return; }
+    url = "/api/check";
+    payload.filename = fileName; payload.data_b64 = fileData;
+  } else {
+    if (!$("text").value.trim()){ setStatus("请先粘贴要检查的文本", true); return; }
+    url = "/api/check_text";
+    payload.text = $("text").value;
+  }
+  $("run").disabled = true;
+  const t0 = Date.now();
+  const timer = setInterval(() =>
+    setStatus("正在检查…已用 " + Math.round((Date.now() - t0) / 1000) + " 秒" +
+      ($("use-llm").checked ? "（大模型分批检查长文档需要一些时间）" : "")), 500);
+  setStatus("正在检查…");
+  try {
+    const resp = await fetch(url, { method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload) });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "检查失败");
+    sessionId = data.session_id; issues = data.issues;
+    renderResult(data);
+    setStatus("检查完成，用时 " + ((Date.now() - t0) / 1000).toFixed(1) + " 秒");
+  } catch (e) {
+    setStatus(e.message, true);
+  } finally {
+    clearInterval(timer); $("run").disabled = false;
+  }
+};
+
+function renderResult(data){
+  $("result-card").classList.remove("hidden");
+  const s = data.summary;
+  $("result-title").textContent = "检查结果 · " + data.filename;
+  let chips = `<span class="chip">${s.paragraphs} 段 · ${s.chars} 字</span>
+               <span class="chip">发现问题 ${s.issues} 处</span>
+               <span class="chip">引擎：${data.engines.join(" + ")}</span>`;
+  for (const [k, v] of Object.entries(s.by_type))
+    chips += `<span class="chip">${esc(k)} ${v}</span>`;
+  $("chips").innerHTML = chips;
+  $("warnings").innerHTML = (data.warnings || [])
+    .map(w => `<p style="color:var(--bad);font-size:13.5px">${esc(w)}</p>`).join("");
+  const types = [...new Set(issues.map(i => i.type))];
+  $("filter-type").innerHTML = '<option value="">全部类型</option>' +
+    types.map(t => `<option>${esc(t)}</option>`).join("");
+  renderIssues();
+  $("result-card").scrollIntoView({behavior: "smooth"});
+}
+
+function renderIssues(){
+  const ft = $("filter-type").value, fs = $("filter-sev").value;
+  const shown = issues.filter(i => (!ft || i.type === ft) && (!fs || i.severity === fs));
+  if (!issues.length){
+    $("issues").innerHTML = '<p style="color:var(--ok)">未发现问题。</p>';
+    return;
+  }
+  $("issues").innerHTML = shown.map(i => {
+    const ctx = esc(i.context).replace(esc(i.original),
+      "<mark>" + esc(i.original) + "</mark>");
+    const sugg = i.applicable
+      ? `建议改为 <span class="to">「${esc(i.suggestion)}」</span>`
+      : (i.suggestion ? "建议：" + esc(i.suggestion) : "仅提示，请结合语境判断");
+    return `<div class="issue">
+      <input type="checkbox" class="pick" data-id="${i.id}" checked>
+      <div class="body">
+        <div class="head"><span>#${i.id}</span><span>${esc(i.location)}</span>
+          <span class="tag">${esc(i.type)}</span>
+          <span class="tag sev-${i.severity}">${i.severity}</span>
+          <span class="tag">${esc(i.source)}</span></div>
+        <div class="ctx">${ctx}</div>
+        <div class="sugg">${sugg}</div>
+        ${i.reason ? `<div class="reason">${esc(i.reason)}</div>` : ""}
+      </div></div>`;
+  }).join("") || '<p style="color:var(--muted)">该筛选条件下无问题。</p>';
+}
+$("filter-type").onchange = renderIssues;
+$("filter-sev").onchange = renderIssues;
+$("sel-all").onclick = () =>
+  document.querySelectorAll(".pick").forEach(c => c.checked = true);
+$("sel-none").onclick = () =>
+  document.querySelectorAll(".pick").forEach(c => c.checked = false);
+$("sel-applicable").onclick = () => {
+  const ok = new Set(issues.filter(i => i.applicable).map(i => i.id));
+  document.querySelectorAll(".pick").forEach(c =>
+    c.checked = ok.has(Number(c.dataset.id)));
+};
+
+document.querySelectorAll("[data-dl]").forEach(btn => btn.onclick = async () => {
+  const selected = [...document.querySelectorAll(".pick:checked")]
+    .map(c => Number(c.dataset.id));
+  // 筛选隐藏的问题默认保留勾选状态（全选），避免误丢
+  const shownIds = new Set([...document.querySelectorAll(".pick")]
+    .map(c => Number(c.dataset.id)));
+  const hiddenIds = issues.filter(i => !shownIds.has(i.id)).map(i => i.id);
+  try {
+    const resp = await fetch("/api/download", { method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ session_id: sessionId, kind: btn.dataset.dl,
+                             selected_ids: selected.concat(hiddenIds) }) });
+    if (!resp.ok){ const d = await resp.json(); throw new Error(d.error); }
+    const blob = await resp.blob();
+    const disp = resp.headers.get("Content-Disposition") || "";
+    const m = disp.match(/filename\*=UTF-8''(.+)/);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = m ? decodeURIComponent(m[1]) : "下载文件";
+    a.click(); URL.revokeObjectURL(a.href);
+  } catch (e) { setStatus(e.message, true); }
+});
+</script>
+</body>
+</html>
