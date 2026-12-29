@@ -1,0 +1,61 @@
+name: Build Win7 executable
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  windows-win7:
+    runs-on: windows-2022
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.8.10 x64
+        # If setup-python's manifest cannot provide 3.8.10, install the official
+        # Python 3.8.10 x64 package explicitly and ensure `py -3.8` resolves to it.
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.8.10'
+          architecture: x64
+
+      - name: Verify Python version and architecture
+        run: |
+          python --version
+          python -c "import struct, sys; print('Python:', sys.version); print('Architecture:', struct.calcsize('P') * 8, 'bit'); assert sys.version_info[:2] == (3, 8), 'Python 3.8 is required'; assert struct.calcsize('P') * 8 == 64, '64-bit Python is required'"
+
+      - name: Run tests
+        run: python tests/test_proofreader.py
+
+      - name: Build Win7 executable
+        shell: powershell
+        run: .\build-windows.ps1
+
+      - name: Verify executable and PE subsystem
+        run: |
+          if (-not (Test-Path -LiteralPath 'dist/文档校对.exe' -PathType Leaf)) { throw 'dist/文档校对.exe was not created' }
+          python tools/check_pe_subsystem.py 'dist/文档校对.exe'
+
+      - name: Upload Win7 executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: docx-proofreader-1.1.0-win7
+          path: dist/文档校对.exe
+          if-no-files-found: error
+          retention-days: 30
+
+  ubuntu-tests:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.8
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.8'
+
+      - name: Run tests
+        run: python tests/test_proofreader.py
