@@ -10,8 +10,6 @@ from pathlib import Path
 from . import docx_io, pycorrector_engine
 from .checker import check_document
 from .llm import LLMConfig
-from .report import render_html_report
-from .rules import parse_custom_dict
 
 
 class ProofreaderApp:
@@ -23,7 +21,6 @@ class ProofreaderApp:
         self.data = None
         self.filename = ""
         self.result = None
-        self.custom_words = {}
         self._summary_text = "就绪"
         self._events = queue.Queue()
         self._busy = False
@@ -45,39 +42,45 @@ class ProofreaderApp:
         self.check_button = ttk.Button(actions, text="开始检查", command=self.start_check,
                                        state=tk.DISABLED)
         self.check_button.pack(side=tk.LEFT, padx=5)
-        ttk.Button(actions, text="加载自定义词表", command=self.load_dictionary).pack(
-            side=tk.LEFT, padx=5)
         ttk.Button(actions, text="导出标注版", command=self.export_annotated).pack(
             side=tk.LEFT, padx=5)
         ttk.Button(actions, text="导出修订版", command=self.export_corrected).pack(
             side=tk.LEFT, padx=5)
-        ttk.Button(actions, text="导出 HTML 报告", command=self.export_report).pack(
-            side=tk.LEFT, padx=5)
 
-        settings = ttk.LabelFrame(outer, text="可选检查引擎", padding=6)
+        settings = ttk.LabelFrame(outer, text="检查引擎（可组合）", padding=6)
         settings.pack(fill=tk.X, pady=(0, 6))
-        self.llm_enabled = tk.BooleanVar(value=False)
-        ttk.Checkbutton(settings, text="启用大模型", variable=self.llm_enabled).grid(
+        self.rules_enabled = tk.BooleanVar(value=True)
+        ttk.Checkbutton(settings, text="规则引擎（离线，默认）",
+                        variable=self.rules_enabled).grid(
             row=0, column=0, sticky=tk.W, padx=4)
-        ttk.Label(settings, text="接口地址").grid(row=0, column=1, padx=(8, 2))
+        self.macbert_enabled = tk.BooleanVar(value=False)
+        self.macbert_check = ttk.Checkbutton(
+            settings, text="MacBERT 本地模型（可选）",
+            variable=self.macbert_enabled)
+        self.macbert_check.grid(row=0, column=1, sticky=tk.W, padx=4)
+        self.macbert_status = ttk.Label(settings, text="")
+        self.macbert_status.grid(row=0, column=2, sticky=tk.W, padx=(0, 8))
+        self.llm_enabled = tk.BooleanVar(value=False)
+        ttk.Checkbutton(settings, text="大模型引擎（结合上下文，推荐）",
+                        variable=self.llm_enabled,
+                        command=self._update_llm_state).grid(
+            row=0, column=3, sticky=tk.W, padx=4)
+        ttk.Label(settings, text="接口地址").grid(row=1, column=0, padx=(4, 2))
         self.llm_url = ttk.Entry(settings, width=30)
         self.llm_url.insert(0, "https://api.openai.com/v1")
-        self.llm_url.grid(row=0, column=2, sticky=tk.EW, padx=2)
-        ttk.Label(settings, text="模型").grid(row=0, column=3, padx=(8, 2))
+        self.llm_url.grid(row=1, column=1, sticky=tk.EW, padx=2)
+        ttk.Label(settings, text="模型").grid(row=1, column=2, padx=(8, 2))
         self.llm_model = ttk.Entry(settings, width=18)
-        self.llm_model.grid(row=0, column=4, padx=2)
-        ttk.Label(settings, text="API Key").grid(row=0, column=5, padx=(8, 2))
+        self.llm_model.grid(row=1, column=3, sticky=tk.EW, padx=2)
+        ttk.Label(settings, text="API Key").grid(row=1, column=4, padx=(8, 2))
         self.llm_key = ttk.Entry(settings, width=24, show="•")
-        self.llm_key.grid(row=0, column=6, sticky=tk.EW, padx=2)
-        self.macbert_enabled = tk.BooleanVar(value=False)
-        self.macbert_check = ttk.Checkbutton(settings, text="启用 MacBERT（本地）",
-                                             variable=self.macbert_enabled)
-        self.macbert_check.grid(row=0, column=7, sticky=tk.W, padx=(12, 4))
-        settings.columnconfigure(2, weight=1)
-        settings.columnconfigure(6, weight=1)
+        self.llm_key.grid(row=1, column=5, sticky=tk.EW, padx=2)
+        for column in (1, 3, 5):
+            settings.columnconfigure(column, weight=1)
         if not pycorrector_engine.available():
             self.macbert_check.configure(state=tk.DISABLED)
-            self.macbert_enabled.set(False)
+            self.macbert_status.configure(text="未安装 pycorrector")
+        self._update_llm_state()
 
         self.file_label = ttk.Label(outer, text="尚未打开文档", anchor=tk.W)
         self.file_label.pack(fill=tk.X, pady=(0, 5))
@@ -122,18 +125,10 @@ class ProofreaderApp:
         self.status.set("已加载：{} 段，{} 字；尚未检查".format(
             len(paragraphs), sum(len(p.text) for p in paragraphs)))
 
-    def load_dictionary(self):
-        path = filedialog.askopenfilename(title="选择自定义词表",
-                                          filetypes=[("文本文件", "*.txt"),
-                                                     ("所有文件", "*.*")])
-        if not path:
-            return
-        try:
-            self.custom_words = parse_custom_dict(Path(path).read_text(encoding="utf-8-sig"))
-            messagebox.showinfo("自定义词表", "已加载 {} 条词条。".format(
-                len(self.custom_words)), parent=self.root)
-        except Exception as exc:
-            messagebox.showerror("无法加载词表", str(exc), parent=self.root)
+    def _update_llm_state(self):
+        state = tk.NORMAL if self.llm_enabled.get() else tk.DISABLED
+        for widget in (self.llm_url, self.llm_model, self.llm_key):
+            widget.configure(state=state)
 
     def _llm_config(self):
         if not self.llm_enabled.get():
@@ -147,14 +142,19 @@ class ProofreaderApp:
     def start_check(self):
         if self._busy or self.data is None:
             return
+        use_rules = bool(self.rules_enabled.get())
+        use_macbert = bool(self.macbert_enabled.get())
+        use_llm = bool(self.llm_enabled.get())
+        if not (use_rules or use_macbert or use_llm):
+            messagebox.showerror("未选择引擎", "请至少选择一个检查引擎。",
+                                 parent=self.root)
+            return
         try:
             config = self._llm_config()
         except Exception as exc:
             messagebox.showerror("配置错误", str(exc), parent=self.root)
             return
         data, filename = self.data, self.filename
-        custom_words = dict(self.custom_words)
-        use_macbert = bool(self.macbert_enabled.get())
         self._busy = True
         self.check_button.configure(state=tk.DISABLED)
         self.status.set("正在后台检查，请稍候……")
@@ -162,8 +162,8 @@ class ProofreaderApp:
         def worker():
             try:
                 result = check_document(data, filename=filename,
-                                        custom_words=custom_words,
-                                        llm_config=config, use_macbert=use_macbert)
+                                        llm_config=config, use_macbert=use_macbert,
+                                        use_rules=use_rules)
                 _annotated, skipped = docx_io.annotate(data, result.issues)
                 self._events.put(("result", (result, skipped)))
             except Exception as exc:
@@ -245,19 +245,6 @@ class ProofreaderApp:
         except Exception as exc:
             messagebox.showerror("导出失败", str(exc), parent=self.root)
 
-    def export_report(self):
-        if not self._require_result():
-            return
-        path = filedialog.asksaveasfilename(
-            title="导出 HTML 报告", initialfile=Path(self.filename).stem + "-校对报告.html",
-            defaultextension=".html", filetypes=[("HTML 文件", "*.html")])
-        if not path:
-            return
-        try:
-            Path(path).write_text(render_html_report(self.result), encoding="utf-8")
-            self.status.set(self._summary_text + "；HTML 报告已导出：{}".format(path))
-        except Exception as exc:
-            messagebox.showerror("导出失败", str(exc), parent=self.root)
 
 
 def main():

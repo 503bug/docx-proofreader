@@ -45,14 +45,16 @@ def check_document(data: bytes, filename: str = "文档.docx",
                    custom_words: dict[str, str] | None = None,
                    llm_config: LLMConfig | None = None,
                    use_macbert: bool = False,
-                   progress=None) -> CheckResult:
+                   progress=None,
+                   use_rules: bool = True) -> CheckResult:
     paragraphs = docx_io.read_paragraphs(data)
     result = CheckResult(filename=filename, paragraphs=paragraphs)
 
     issues: list[Issue] = []
-    for para in paragraphs:
-        issues.extend(rules.check_paragraph_rules(para, custom_words))
-    result.engines.append("规则")
+    if use_rules:
+        for para in paragraphs:
+            issues.extend(rules.check_paragraph_rules(para, custom_words))
+        result.engines.append("规则")
 
     if use_macbert:
         if pycorrector_engine.available():
@@ -72,7 +74,7 @@ def check_document(data: bytes, filename: str = "文档.docx",
             result.engines.append("大模型")
         except LLMError as e:
             result.warnings.append(f"大模型引擎未能完成：{e}。"
-                                   "以下为规则引擎的结果。")
+                                   "以下为已成功运行的其他引擎结果。")
 
     issues = _dedupe(issues)
     by_index = {p.index: p for p in paragraphs}
