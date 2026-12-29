@@ -43,7 +43,7 @@ jobs:
       - name: Upload Win7 executable
         uses: actions/upload-artifact@v4
         with:
-          name: docx-proofreader-1.1.0-win7
+          name: docx-proofreader-1.1.1-win7
           path: dist/文档校对.exe
           if-no-files-found: error
           retention-days: 30
