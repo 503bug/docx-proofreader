@@ -60,6 +60,17 @@ def test_rules_find_typo_and_grammar():
     assert any("不再" in o for o in originals)
 
 
+def test_use_rules_false_skips_rule_engine_and_default_runs_it():
+    text = "他认真的学习，成绩提高的很快。"
+    default_result = check_text(text)
+    assert default_result.issues
+    assert "规则" in default_result.engines
+
+    rules_disabled = check_text(text, use_rules=False)
+    assert rules_disabled.issues == []
+    assert "规则" not in rules_disabled.engines
+
+
 def test_no_false_positive_on_clean_text():
     result = check_text("各单位要认真学习文件精神，切实抓好贯彻落实。\n"
                         "会议于2026年12月28日召开，共有20人参加。")
