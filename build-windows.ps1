@@ -17,6 +17,12 @@ if (-not (Test-Path ".venv-win7\Scripts\python.exe")) {
     if ($LASTEXITCODE -ne 0) { throw "创建 .venv-win7 失败。" }
 }
 $python = ".venv-win7\Scripts\python.exe"
+$pythonBase = & $python -c "import sys; print(sys.base_prefix)"
+$tclRoot = Join-Path $pythonBase "tcl\tcl8.6"
+$tkRoot = Join-Path $pythonBase "tcl\tk8.6"
+if (-not (Test-Path (Join-Path $tclRoot "init.tcl")) -or -not (Test-Path (Join-Path $tkRoot "tk.tcl"))) {
+    throw "Python 3.8 安装缺少完整 Tcl/Tk 数据（需要 tcl\tcl8.6\init.tcl 与 tcl\tk8.6\tk.tcl）。"
+}
 & $python -m pip install --upgrade pip
 if ($LASTEXITCODE -ne 0) { throw "升级 pip 失败。" }
 & $python -m pip install -r requirements.txt "pyinstaller==5.13.2"
@@ -26,6 +32,8 @@ if ($LASTEXITCODE -ne 0) { throw "安装构建依赖失败。" }
     --noconfirm --clean --onefile --windowed `
     --name "文档校对" `
     --paths src `
+    --add-data "$tclRoot;tcl" `
+    --add-data "$tkRoot;tk" `
     gui_main.pyw
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller 打包失败。" }
 

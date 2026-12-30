@@ -1,0 +1,7 @@
+# Optional bundled INT8 ONNX MacBERT runtime for the Python 3.8 / Windows 7 x64 build.
+# onnxruntime 1.16.3 publishes a CPU runtime wheel for CPython 3.8 / Windows x64.
+# numpy <1.25 selects the NumPy 1.24.x line; NumPy 1.25 dropped Python 3.8 support.
+# The wheel/Python ABI choice does not establish Win7 SP1 OS compatibility; test the
+# runtime DLLs on real Win7 (including required system updates/VC++ runtime) before release.
+onnxruntime==1.16.3
+numpy<1.25
