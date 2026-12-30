@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from . import docx_io, pycorrector_engine, rules
+from . import consistency, docx_io, onnx_macbert, pycorrector_engine, rules
 from .llm import LLMConfig, LLMError, check_with_llm
 from .models import CheckResult, Issue, Paragraph
 
@@ -54,19 +54,25 @@ def check_document(data: bytes, filename: str = "文档.docx",
     if use_rules:
         for para in paragraphs:
             issues.extend(rules.check_paragraph_rules(para, custom_words))
+        issues.extend(consistency.check_consistency(paragraphs))
         result.engines.append("规则")
 
     if use_macbert:
-        if pycorrector_engine.available():
+        if onnx_macbert.available():
+            try:
+                issues.extend(onnx_macbert.check_with_onnx_macbert(paragraphs))
+                result.engines.append("MacBERT")
+            except Exception as e:  # 模型加载/推理失败不拖垮整体
+                result.warnings.append(f"ONNX MacBERT 引擎未能运行：{e}")
+        elif pycorrector_engine.available():
             try:
                 issues.extend(pycorrector_engine.check_with_macbert(paragraphs))
                 result.engines.append("MacBERT")
-            except Exception as e:  # 模型加载/推理失败不拖垮整体
+            except Exception as e:
                 result.warnings.append(f"MacBERT 引擎未能运行：{e}")
         else:
             result.warnings.append(
-                "未安装 pycorrector，MacBERT 引擎已跳过"
-                "（安装方法见 README）。")
+                "未检测到 ONNX MacBERT 模型包或 pycorrector，MacBERT 引擎已跳过。")
 
     if llm_config is not None:
         try:

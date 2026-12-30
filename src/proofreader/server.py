@@ -150,6 +150,7 @@ class Handler(BaseHTTPRequestHandler):
                        "application/vnd.openxmlformats-officedocument"
                        ".wordprocessingml.document", name)
         elif kind == "corrected":
+            chosen = [it for it in chosen if it.type != "一致性"]
             data, applied, skipped = docx_io.apply_corrections(session["data"], chosen)
             suffix = f"已应用{applied}处"
             if skipped:

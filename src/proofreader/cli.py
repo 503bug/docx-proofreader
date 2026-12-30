@@ -93,7 +93,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"标注版已保存：{args.annotate}"
               + (f"（{skipped} 处因含无法安全重建的内容而跳过）" if skipped else ""))
     if args.correct:
-        out, applied, skipped = docx_io.apply_corrections(data, result.issues)
+        applicable = [it for it in result.issues if it.type != "一致性"]
+        out, applied, skipped = docx_io.apply_corrections(data, applicable)
         Path(args.correct).write_bytes(out)
         print(f"修订版已保存：{args.correct}（应用 {applied} 处"
               + (f"，跳过 {skipped} 处（含无法安全重建的内容）" if skipped else "")

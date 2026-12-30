@@ -380,7 +380,11 @@ def annotate(data: bytes, issues: list[Issue],
         p = para_els[idx]
         text, formats = _char_formats(p)
         chosen = [it for it in _non_overlapping(para_issues)
-                  if 0 <= it.start < it.end <= len(text)]
+                  if 0 <= it.start < it.end <= len(text)
+                  and text[it.start:it.end] == it.original]
+        skipped += sum(1 for it in para_issues
+                       if not (0 <= it.start < it.end <= len(text))
+                       or text[it.start:it.end] != it.original)
         if not chosen:
             continue
         segments, cursor = [], 0
@@ -427,7 +431,7 @@ def apply_corrections(data: bytes, issues: list[Issue]) -> tuple[bytes, int, int
 
     by_para: dict[int, list[Issue]] = {}
     for it in issues:
-        if it.applicable:
+        if it.applicable and it.type != "一致性":
             by_para.setdefault(it.paragraph_index, []).append(it)
 
     applied = 0

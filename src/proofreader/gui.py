@@ -4,12 +4,13 @@ from __future__ import annotations
 import queue
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from pathlib import Path
 
-from . import docx_io, pycorrector_engine
+from . import docx_io, onnx_macbert, pycorrector_engine
 from .checker import check_document
 from .llm import LLMConfig
+from .review import ACCEPTED, EDITED, PENDING, REJECTED, ReviewState
 
 
 class ProofreaderApp:
@@ -22,6 +23,7 @@ class ProofreaderApp:
         self.filename = ""
         self._doc_converted = False
         self.result = None
+        self.review = None
         self._summary_text = "就绪"
         self._events = queue.Queue()
         self._busy = False
@@ -43,10 +45,23 @@ class ProofreaderApp:
         self.check_button = ttk.Button(actions, text="开始检查", command=self.start_check,
                                        state=tk.DISABLED)
         self.check_button.pack(side=tk.LEFT, padx=5)
-        ttk.Button(actions, text="导出标注版", command=self.export_annotated).pack(
-            side=tk.LEFT, padx=5)
-        ttk.Button(actions, text="导出修订版", command=self.export_corrected).pack(
-            side=tk.LEFT, padx=5)
+        self.export_annotated_button = ttk.Button(
+            actions, text="导出标注版", command=self.export_annotated)
+        self.export_annotated_button.pack(side=tk.LEFT, padx=5)
+        self.export_corrected_button = ttk.Button(
+            actions, text="导出修订版", command=self.export_corrected)
+        self.export_corrected_button.pack(side=tk.LEFT, padx=5)
+
+        review_actions = ttk.Frame(outer)
+        review_actions.pack(fill=tk.X, pady=(0, 6))
+        for label, command in (("接受", self.accept_selected),
+                               ("拒绝", self.reject_selected),
+                               ("编辑建议", self.edit_selected),
+                               ("撤销", self.undo_review),
+                               ("全部接受", self.accept_all),
+                               ("全部拒绝", self.reject_all)):
+            ttk.Button(review_actions, text=label, command=command).pack(
+                side=tk.LEFT, padx=(0, 5))
 
         settings = ttk.LabelFrame(outer, text="检查引擎（可组合）", padding=6)
         settings.pack(fill=tk.X, pady=(0, 6))
@@ -78,28 +93,55 @@ class ProofreaderApp:
         self.llm_key.grid(row=1, column=5, sticky=tk.EW, padx=2)
         for column in (1, 3, 5):
             settings.columnconfigure(column, weight=1)
-        if not pycorrector_engine.available():
+        detected_models = onnx_macbert.model_dirs()
+        if detected_models:
+            if onnx_macbert.available():
+                if len(detected_models) == 2:
+                    self.macbert_check.configure(text="MacBERT 双模型共识（INT8，可选）")
+                    self.macbert_status.configure(text="已检测到两模型，共识模式")
+                else:
+                    self.macbert_check.configure(text="MacBERT 本地模型包（INT8，可选）")
+                    self.macbert_status.configure(text="已检测到单模型，单模型模式")
+            elif pycorrector_engine.available():
+                self.macbert_check.configure(text="MacBERT 本地模型（pycorrector，可选）")
+                self.macbert_status.configure(text="模型包缺少运行时，回退到 pycorrector")
+            else:
+                self.macbert_check.configure(state=tk.DISABLED)
+                self.macbert_status.configure(text="已检测到模型包，但缺少运行时且未安装 pycorrector")
+        elif pycorrector_engine.available():
+            self.macbert_check.configure(text="MacBERT 本地模型（pycorrector，可选）")
+            self.macbert_status.configure(text="未检测到独立模型包，使用 pycorrector")
+        else:
             self.macbert_check.configure(state=tk.DISABLED)
-            self.macbert_status.configure(text="未安装 pycorrector")
+            self.macbert_status.configure(text="未检测到模型包或 pycorrector")
         self._update_llm_state()
 
         self.file_label = ttk.Label(outer, text="尚未打开文档", anchor=tk.W)
         self.file_label.pack(fill=tk.X, pady=(0, 5))
-        columns = ("location", "type", "severity", "original", "suggestion", "reason")
+        columns = ("location", "type", "severity", "original", "suggestion", "reason", "status")
         self.table = ttk.Treeview(outer, columns=columns, show="headings", selectmode="browse")
         titles = {"location": "位置", "type": "类型", "severity": "严重程度",
-                  "original": "原文", "suggestion": "建议", "reason": "理由"}
-        widths = {"location": 130, "type": 100, "severity": 75,
-                  "original": 170, "suggestion": 170, "reason": 340}
+                  "original": "原文", "suggestion": "建议", "reason": "理由",
+                  "status": "状态"}
+        widths = {"location": 120, "type": 90, "severity": 70,
+                  "original": 145, "suggestion": 145, "reason": 280,
+                  "status": 75}
         for column in columns:
             self.table.heading(column, text=titles[column])
             self.table.column(column, width=widths[column], minwidth=60,
                               stretch=column == "reason")
         scrollbar = ttk.Scrollbar(outer, orient=tk.VERTICAL, command=self.table.yview)
         self.table.configure(yscrollcommand=scrollbar.set)
+        self.table.tag_configure("accepted", background="#d9ead3")
+        self.table.tag_configure("rejected", background="#e6e6e6", foreground="#666666")
+        self.table.tag_configure("edited", background="#d9eaf7")
         self.table.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
         self.status = tk.StringVar(value="就绪")
+        self.root.bind_all("<KeyPress-a>", self._shortcut_accept)
+        self.root.bind_all("<KeyPress-A>", self._shortcut_accept)
+        self.root.bind_all("<KeyPress-r>", self._shortcut_reject)
+        self.root.bind_all("<KeyPress-R>", self._shortcut_reject)
         ttk.Label(self.root, textvariable=self.status, relief=tk.SUNKEN,
                   anchor=tk.W, padding=(6, 3)).pack(side=tk.BOTTOM, fill=tk.X)
 
@@ -123,6 +165,7 @@ class ProofreaderApp:
         self.filename = path.name
         self._doc_converted = converted
         self.result = None
+        self.review = None
         self.file_label.configure(text=str(path))
         self.check_button.configure(state=tk.NORMAL)
         self._clear_table()
@@ -161,7 +204,10 @@ class ProofreaderApp:
             return
         data, filename = self.data, self.filename
         self._busy = True
-        self.check_button.configure(state=tk.DISABLED)
+        for button in (self.check_button, self.open_button,
+                       self.export_annotated_button,
+                       self.export_corrected_button):
+            button.configure(state=tk.DISABLED)
         self.status.set("正在后台检查，请稍候……")
 
         def worker():
@@ -181,6 +227,9 @@ class ProofreaderApp:
             while True:
                 kind, payload = self._events.get_nowait()
                 self._busy = False
+                for button in (self.open_button, self.export_annotated_button,
+                               self.export_corrected_button):
+                    button.configure(state=tk.NORMAL)
                 self.check_button.configure(state=tk.NORMAL if self.data is not None else tk.DISABLED)
                 if kind == "error":
                     self.status.set("检查失败")
@@ -201,17 +250,115 @@ class ProofreaderApp:
 
     def _show_result(self, result, skipped=0):
         self._clear_table()
-        for issue in result.issues:
-            self.table.insert("", tk.END, values=(issue.location, issue.type,
+        self.review = ReviewState(result.issues)
+        for index, issue in enumerate(result.issues):
+            self.table.insert("", tk.END, iid=str(index), values=(issue.location, issue.type,
                               issue.severity, issue.original, issue.suggestion,
-                              issue.reason))
+                              issue.reason, PENDING))
         summary = result.summary()
         self._summary_text = "检查完成：{} 段 / {} 字 / {} 个问题 / {} 个跳过；引擎：{}".format(
             summary["paragraphs"], summary["chars"], summary["issues"], skipped,
             "、".join(result.engines))
         if self._doc_converted:
             self._summary_text += "；输入 .doc 已转换为仅含文本的 .docx"
-        self.status.set(self._summary_text)
+        self._update_review_status()
+
+    def _selected_index(self):
+        if self.review is None:
+            return None
+        selected = self.table.selection()
+        if not selected:
+            messagebox.showinfo("未选择问题", "请先在问题表格中选择一行。", parent=self.root)
+            return None
+        return int(selected[0])
+
+    def _refresh_review_row(self, index):
+        issue = self.review.issues[index]
+        self.table.item(str(index), values=(issue.location, issue.type, issue.severity,
+                         issue.original, issue.suggestion, issue.reason,
+                         self.review.status(index)),
+                         tags={ACCEPTED: "accepted", REJECTED: "rejected",
+                               EDITED: "edited"}.get(self.review.status(index), ()))
+
+    def _update_review_status(self):
+        if self.review is None:
+            self.status.set(self._summary_text)
+            return
+        counts = self.review.counts()
+        self.status.set(self._summary_text + "；待处理 {} / 已接受 {} / 已拒绝 {} / 已编辑 {}".format(
+            counts[PENDING], counts[ACCEPTED], counts[REJECTED], counts[EDITED]))
+
+    def _apply_selected_status(self, status):
+        index = self._selected_index()
+        if index is None:
+            return
+        self.review.set_status(index, status)
+        self._refresh_review_row(index)
+        self._update_review_status()
+
+    def accept_selected(self):
+        self._apply_selected_status(ACCEPTED)
+
+    def reject_selected(self):
+        self._apply_selected_status(REJECTED)
+
+    def edit_selected(self):
+        index = self._selected_index()
+        if index is None:
+            return
+        issue = self.review.issues[index]
+        suggestion = simpledialog.askstring("编辑建议", "修改建议文本（留空将直接拒绝该问题）：",
+                                            initialvalue=issue.suggestion, parent=self.root)
+        if suggestion is None:
+            return
+        self.review.edit(index, suggestion)
+        self._refresh_review_row(index)
+        self._update_review_status()
+        if not suggestion:
+            messagebox.showinfo("已拒绝", "建议为空，已将该问题标记为已拒绝。", parent=self.root)
+
+    def undo_review(self):
+        if self.review is None or not self.review.undo():
+            messagebox.showinfo("无法撤销", "没有可撤销的复核操作。", parent=self.root)
+            return
+        for index in range(len(self.review.issues)):
+            self._refresh_review_row(index)
+        self._update_review_status()
+
+    def accept_all(self):
+        if self.review is None:
+            return
+        self.review.accept_all()
+        for index in range(len(self.review.issues)):
+            self._refresh_review_row(index)
+        self._update_review_status()
+
+    def reject_all(self):
+        if self.review is None:
+            return
+        self.review.reject_all()
+        for index in range(len(self.review.issues)):
+            self._refresh_review_row(index)
+        self._update_review_status()
+
+    def _shortcut_allowed(self):
+        widget = self.root.focus_get()
+        while widget is not None:
+            if widget.winfo_class() in ("Entry", "TEntry", "Text", "Spinbox", "TSpinbox",
+                                         "Combobox", "TCombobox"):
+                return False
+            widget = getattr(widget, "master", None)
+        return True
+
+    def _shortcut_accept(self, _event):
+        if self._shortcut_allowed():
+            self.accept_selected()
+            return "break"
+
+    def _shortcut_reject(self, _event):
+        if self._shortcut_allowed():
+            self.reject_selected()
+            return "break"
 
     def _save_path(self, title, default_name):
         return filedialog.asksaveasfilename(title=title, initialfile=default_name,
@@ -231,9 +378,10 @@ class ProofreaderApp:
         if not path:
             return
         try:
-            output, skipped = docx_io.annotate(self.data, self.result.issues)
+            output, skipped = docx_io.annotate(self.data, self.review.annotated_issues())
             Path(path).write_bytes(output)
-            self.status.set(self._summary_text + "；标注版已导出：{}（跳过 {} 处）".format(
+            self._update_review_status()
+            self.status.set(self.status.get() + "；标注版已导出：{}（跳过 {} 处）".format(
                 path, skipped))
         except Exception as exc:
             messagebox.showerror("导出失败", str(exc), parent=self.root)
@@ -244,10 +392,19 @@ class ProofreaderApp:
         path = self._save_path("导出修订版", Path(self.filename).stem + "-修订版.docx")
         if not path:
             return
+        auto_accept = bool(self.review.issues) and self.review.counts()[PENDING] == len(self.review.issues)
+        if auto_accept and not messagebox.askyesno(
+                "确认导出", "所有问题仍待处理。是否按全部接受导出修订版？",
+                parent=self.root):
+            return
         try:
-            output, applied, skipped = docx_io.apply_corrections(self.data, self.result.issues)
+            issues = ([issue for issue in self.review.issues
+                       if issue.applicable and issue.type != "一致性"]
+                      if auto_accept else self.review.corrected_issues())
+            output, applied, skipped = docx_io.apply_corrections(self.data, issues)
             Path(path).write_bytes(output)
-            self.status.set(self._summary_text + "；修订版已导出：{}（应用 {} 处，跳过 {} 处）".format(
+            self._update_review_status()
+            self.status.set(self.status.get() + "；修订版已导出：{}（应用 {} 处，跳过 {} 处）".format(
                 path, applied, skipped))
         except Exception as exc:
             messagebox.showerror("导出失败", str(exc), parent=self.root)

@@ -142,8 +142,8 @@ def check_with_llm(paragraphs: list[Paragraph], cfg: LLMConfig,
             if not isinstance(item, dict):
                 continue
             para = by_index.get(item.get("paragraph"))
-            quote = str(item.get("quote", "")).strip()
-            if para is None or not quote:
+            quote = str(item.get("quote", ""))
+            if para is None or para.index not in {p.index for p in batch} or not quote.strip():
                 continue
             occurrences = []
             pos = 0
@@ -162,7 +162,7 @@ def check_with_llm(paragraphs: list[Paragraph], cfg: LLMConfig,
                 start = occurrences[0]  # 兼容旧式输出，仅在引用唯一时
             else:
                 continue  # 重复引用必须有准确 offset，禁止默认取第一次
-            suggestion = str(item.get("suggestion", "")).strip()
+            suggestion = str(item.get("suggestion", ""))
             if suggestion == quote:
                 suggestion = ""
             type_ = item.get("type") if item.get("type") in _TYPES else TYPE_SUSPECT
