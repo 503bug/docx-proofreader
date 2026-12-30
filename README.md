@@ -4,9 +4,7 @@
 
 ## 下载使用（Windows）
 
-到 [Releases](https://github.com/503bug/docx-proofreader/releases) 下载最新版压缩包，解压后双击 `文档校对-MacBERT版.exe` 即可，无需安装 Python，不弹黑色控制台。目标系统 Windows 7 SP1 64 位及以上。
-
-压缩包内含双 MacBERT INT8 离线模型（`models/` 目录，勿与 exe 分开）。规则引擎与 MacBERT 均离线运行，文档不出本机；只有主动启用大模型引擎时才会把文本发给你配置的服务。
+到 [Releases](https://github.com/503bug/docx-proofreader/releases) 下载三个包，docx-proofreader-1.6.1-exe.zip 解压得 exe 与使用说明，macbert4csc-int8.zip 与 macbert4csc-v2-int8.zip 解压后把 models 文件夹放到 exe 同目录，双击 exe 即用。
 
 ## 功能
 
