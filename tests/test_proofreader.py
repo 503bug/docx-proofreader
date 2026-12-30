@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import io
 import json
+import os
 import sys
 import zipfile
 from pathlib import Path
@@ -15,7 +16,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 from proofreader import doc_io, docx_io
 from proofreader.checker import check_document, check_text
 from proofreader.llm import LLMConfig, _parse_json_array, check_with_llm
+from proofreader.onnx_macbert import _load_vocab, merge_model_issues
 from proofreader.models import Issue, Paragraph
+from proofreader.review import (ACCEPTED, EDITED, PENDING, REJECTED,
+                                ReviewState)
 from proofreader.rules import parse_custom_dict
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -50,6 +54,119 @@ def _inject_inline_element(data: bytes, tag: str) -> bytes:
     return output.getvalue()
 
 
+def test_review_state_transitions_and_batch_operations():
+    issues = [Issue(0, 0, 1, "甲", "乙"), Issue(0, 1, 2, "丙", "丁")]
+    review = ReviewState(issues)
+    assert [review.status(i) for i in range(2)] == [PENDING, PENDING]
+    review.accept(0)
+    review.reject(1)
+    assert [review.status(i) for i in range(2)] == [ACCEPTED, REJECTED]
+    review.accept_all()
+    assert review.counts() == {PENDING: 0, ACCEPTED: 2, REJECTED: 0, EDITED: 0}
+    review.reject_all()
+    assert review.counts()[REJECTED] == 2
+    assert review.undo() and review.counts()[ACCEPTED] == 2
+
+
+def test_review_edit_undo_restores_suggestion_and_status():
+    issue = Issue(0, 0, 1, "甲", "乙")
+    review = ReviewState([issue])
+    review.edit(0, "改好")
+    assert issue.suggestion == "改好" and review.status(0) == EDITED
+    review.reject(0)
+    assert review.undo() and review.status(0) == EDITED
+    assert review.undo() and review.status(0) == PENDING
+    assert issue.suggestion == "乙"
+    review.edit(0, "")
+    assert review.status(0) == REJECTED and issue.suggestion == ""
+    assert review.undo() and review.status(0) == PENDING and issue.suggestion == "乙"
+
+
+def test_review_export_filters_and_no_suggestion_acceptance():
+    issues = [Issue(0, 0, 1, "甲", "乙"), Issue(0, 1, 2, "丙", "丁"),
+              Issue(0, 2, 3, "戊", "己"), Issue(0, 3, 4, "庚", "")]
+    review = ReviewState(issues)
+    review.accept(0)
+    review.reject(1)
+    review.edit(2, "新建议")
+    review.accept(3)  # 无替换建议仍可知悉接受，但不进入修订版
+    assert review.corrected_issues() == [issues[0], issues[2]]
+    assert review.annotated_issues() == [issues[0], issues[2], issues[3]]
+
+
+def test_gui_review_smoke_under_xvfb():
+    if not os.environ.get("DISPLAY") and sys.platform != "win32":
+        return
+    import tkinter as tk
+    from proofreader import gui
+
+    root = tk.Tk()
+    app = gui.ProofreaderApp(root)
+    try:
+        sample = Path(__file__).parent.parent / "examples" / "样例-待检查.docx"
+        app.load_document(sample)
+        result = check_document(app.data, filename=sample.name)
+        assert len(result.issues) >= 3
+        app.result = result
+        app._show_result(result)
+        app.table.selection_set("0")
+        app.accept_selected()
+        app.table.selection_set("1")
+        app.reject_selected()
+        app.table.selection_set("2")
+        with patch("proofreader.gui.simpledialog.askstring", return_value="人工修改建议"):
+            app.edit_selected()
+        assert app.review.status(0) == ACCEPTED
+        assert app.review.status(1) == REJECTED
+        assert app.review.status(2) == EDITED
+        assert app.table.set("0", "status") == ACCEPTED
+        assert app.table.set("1", "status") == REJECTED
+        assert app.table.set("2", "status") == EDITED
+        counts = app.review.counts()
+        assert counts[ACCEPTED] == 1 and counts[REJECTED] == 1 and counts[EDITED] == 1
+        assert "待处理 {} / 已接受 1 / 已拒绝 1 / 已编辑 1".format(
+            counts[PENDING]) in app.status.get()
+    finally:
+        root.destroy()
+
+
+def test_macbert_consensus_is_character_position_and_replacement_based():
+    from proofreader.models import SEV_LOW, SEV_MEDIUM
+
+    left = Issue(0, 4, 5, "以", "已", reason="left", source="MacBERT")
+    same = Issue(0, 4, 5, "以", "已", reason="right", source="MacBERT")
+    single = Issue(0, 8, 9, "他", "她", source="MacBERT")
+    merged = merge_model_issues({"base": [left, single], "v2": [same]})
+    assert len(merged) == 2
+    agreed = next(it for it in merged if it.start == 4)
+    lone = next(it for it in merged if it.start == 8)
+    assert agreed.severity == SEV_MEDIUM and "双模型一致" in agreed.reason
+    assert lone.severity == SEV_LOW and "仅单模型建议" in lone.reason
+
+    # Similar edits at a different offset or with another correction are not consensus.
+    conflicting = Issue(0, 4, 5, "以", "一", source="MacBERT")
+    distinct = merge_model_issues({"base": [left], "v2": [conflicting]})
+    assert len(distinct) == 2 and all(it.severity == SEV_LOW for it in distinct)
+
+
+def test_macbert_single_model_merge_preserves_behavior():
+    issue = Issue(0, 0, 1, "错", "正")
+    assert merge_model_issues({"only": [issue]}) == [issue]
+    assert merge_model_issues({}) == []
+
+
+def test_macbert_vocab_preserves_unicode_line_separator_token_ids():
+    import tempfile
+
+    # U+2028 被 str.splitlines() 视为换行，实际却是一个完整 vocab token。
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / "vocab.txt"
+        path.write_text("[PAD]\n\u2028\n[UNK]\n", encoding="utf-8")
+        id_to_token, vocab = _load_vocab(path)
+    assert id_to_token == ["[PAD]", "\u2028", "[UNK]"]
+    assert vocab == {"[PAD]": 0, "\u2028": 1, "[UNK]": 2}
+
+
 def test_rules_find_typo_and_grammar():
     result = check_text("他认真的学习，成绩提高的很快。\n"
                         "各单位要再接再励，防止事故不再发生。")
@@ -69,6 +186,82 @@ def test_use_rules_false_skips_rule_engine_and_default_runs_it():
     rules_disabled = check_text(text, use_rules=False)
     assert rules_disabled.issues == []
     assert "规则" not in rules_disabled.engines
+
+
+def test_consistency_checks_five_categories_and_locations():
+    data = docx_io.make_docx([
+        "第1章 总则",
+        "第3章 事项",
+        "第2章 附则",
+        "第2章 重复章节",
+        "本项目于2026年12月29日启动，次日2026-12-30复核。",
+        "路程为5公里，另一段为3km。",
+        "“数据平台”已上线；“数据平台”持续运行；“数据平合”需要核实。",
+        "人数为1,000人，另一个统计为1000人。",
+    ])
+    result = check_document(data)
+    issues = [issue for issue in result.issues if issue.type == "一致性"]
+    reasons = [issue.reason for issue in issues]
+    assert any("编号跳号" in reason for reason in reasons), reasons
+    assert any("编号逆序" in reason for reason in reasons), reasons
+    assert any("重复编号" in reason for reason in reasons), reasons
+    assert any("日期格式混用" in reason for reason in reasons), reasons
+    assert any("单位写法混用" in reason for reason in reasons), reasons
+    assert any("高频写法「数据平台」" in reason for reason in reasons), reasons
+    assert any("数字格式混用" in reason for reason in reasons), reasons
+    for issue in issues:
+        para = result.paragraphs[issue.paragraph_index]
+        assert issue.location == para.location
+        assert issue.original == para.text[issue.start:issue.end]
+        assert issue.suggestion == ""
+
+
+def test_consistency_clean_document_and_disabled_rules():
+    text = "第1章 总则。第2章 范围。统一使用2026年12月29日，里程为5公里。"
+    result = check_text(text)
+    assert not [issue for issue in result.issues if issue.type == "一致性"]
+    disabled = check_text("第1章。第3章。", use_rules=False)
+    assert disabled.issues == []
+
+
+def test_consistency_does_not_compare_unrelated_large_numbers():
+    result = check_text("共有1200人参会，另有2300人在线。")
+    assert not [issue for issue in result.issues if issue.type == "一致性"]
+
+
+def test_consistency_chinese_numbering():
+    result = check_text("第一章 总则。第三章 事项。")
+    numbering = [issue for issue in result.issues
+                 if issue.type == "一致性" and "编号跳号" in issue.reason]
+    assert numbering and numbering[0].original == "三"
+
+
+def test_consistency_unit_variants_and_percent_rule_deduplication():
+    result = check_text("长度5公里，另有3km；面积2平方米和3㎡；质量4千克与5kg。")
+    reasons = [issue.reason for issue in result.issues if issue.type == "一致性"]
+    assert any("距离" in reason for reason in reasons), reasons
+    assert any("面积" in reason for reason in reasons), reasons
+    assert any("质量" in reason for reason in reasons), reasons
+
+    percent = check_text("完成百分之八十，另一项为80%。")
+    percent_issues = [issue for issue in percent.issues if issue.type == "一致性"]
+    assert len(percent_issues) == 1, [issue.reason for issue in percent_issues]
+    assert percent_issues[0].original in ("百分之八十", "%")
+
+    duplicate = check_text("完成百分之八十%。")
+    assert not [issue for issue in duplicate.issues
+                if issue.type == "一致性" and issue.original == "%"]
+
+
+def test_consistency_never_enters_corrected_issues():
+    issue = Issue(0, 0, 3, "100", "200", type="一致性")
+    review = ReviewState([issue])
+    review.accept(0)
+    assert issue not in review.corrected_issues()
+
+    data = docx_io.make_docx(["100人"])
+    corrected, applied, _skipped = docx_io.apply_corrections(data, [issue])
+    assert applied == 0 and _texts(corrected) == ["100人"]
 
 
 def test_no_false_positive_on_clean_text():
