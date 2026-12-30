@@ -173,7 +173,7 @@
     </div>
     <p style="color:var(--muted);font-size:13px;line-height:1.7">
       标注版保留原文，问题处高亮并附批注写明建议与理由，可在 Word/WPS 中逐条核对；
-      修订版直接把勾选的建议替换进正文。原文件不会被修改。</p>
+      修订版直接把勾选的可应用建议替换进正文；一致性问题仅供人工确认，不会应用。原文件不会被修改。</p>
   </section>
 </main>
 <footer>校对结果仅供参考：专有名词、引文、数字与口径请结合原文复核。
@@ -332,7 +332,8 @@ $("sel-all").onclick = () =>
 $("sel-none").onclick = () =>
   document.querySelectorAll(".pick").forEach(c => c.checked = false);
 $("sel-applicable").onclick = () => {
-  const ok = new Set(issues.filter(i => i.applicable).map(i => i.id));
+  const ok = new Set(issues.filter(i => i.applicable && i.type !== "一致性")
+    .map(i => i.id));
   document.querySelectorAll(".pick").forEach(c =>
     c.checked = ok.has(Number(c.dataset.id)));
 };
@@ -345,10 +346,16 @@ document.querySelectorAll("[data-dl]").forEach(btn => btn.onclick = async () => 
     .map(c => Number(c.dataset.id)));
   const hiddenIds = issues.filter(i => !shownIds.has(i.id)).map(i => i.id);
   try {
+    const selectedIds = selected.concat(hiddenIds);
+    const downloadableIds = btn.dataset.dl === "corrected"
+      ? selectedIds.filter(id => {
+          const issue = issues.find(item => item.id === id);
+          return issue && issue.type !== "一致性";
+        }) : selectedIds;
     const resp = await fetch("/api/download", { method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ session_id: sessionId, kind: btn.dataset.dl,
-                             selected_ids: selected.concat(hiddenIds) }) });
+                             selected_ids: downloadableIds }) });
     if (!resp.ok){ const d = await resp.json(); throw new Error(d.error); }
     const blob = await resp.blob();
     const disp = resp.headers.get("Content-Disposition") || "";
